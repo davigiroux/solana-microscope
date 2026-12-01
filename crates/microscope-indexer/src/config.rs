@@ -254,7 +254,9 @@ pub struct AlertRule {
 
 pub const MAX_LABEL_FIELDS: usize = 5;
 
-/// Loki 3.7.3 lexes these as keywords in any case, so a label named one breaks the query.
+/// The words of the keyword table in Loki 3.7.3's lexer, matched in any case. A
+/// label named one breaks the query, except `ip` and `label_replace`, which lex
+/// as names unless a `(` follows them.
 const LOGQL_KEYWORDS: &[&str] = &[
     "and",
     "bool",
@@ -264,9 +266,11 @@ const LOGQL_KEYWORDS: &[&str] = &[
     "group_left",
     "group_right",
     "ignoring",
+    "ip",
     "json",
     "keep",
     "label_format",
+    "label_replace",
     "line_format",
     "logfmt",
     "of",
@@ -309,7 +313,7 @@ fn why_label_is_reserved(name: &str) -> Option<&'static str> {
         "alertname" | "grafana_folder" => Some("Grafana sets"),
         // Loki renames a parsed label that shares a stream label's name, so
         // the query would group by the stream's value instead of the record's.
-        "service_name" | "service" | "deployment" | "env" | "detected_level" => {
+        "service_name" | "service" | "deployment" | "env" | "detected_level" | "backfill_run" => {
             Some("is a log stream label")
         }
         _ => None,
@@ -1579,6 +1583,9 @@ replay_window_slots = 900"#,
             (vec!["detected_level"], "which is a log stream label"),
             (vec!["offset"], "which LogQL reads as a keyword"),
             (vec!["On"], "which LogQL reads as a keyword"),
+            (vec!["ip"], "which LogQL reads as a keyword"),
+            (vec!["label_replace"], "which LogQL reads as a keyword"),
+            (vec!["backfill_run"], "which is a log stream label"),
         ] {
             let error = label_fields_error(&fields)
                 .unwrap_or_else(|| panic!("{fields:?} must be rejected"));

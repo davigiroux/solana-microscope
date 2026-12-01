@@ -248,8 +248,8 @@ Each path becomes a label of the alert, with dots turned into underscores:
 shows `data.group=`. A path is rejected at startup when two paths become the
 same label, or when its label is one the alert already has (`signature`,
 `program_id`, `severity` and the like), a label of the log stream
-(`service_name`, `deployment`, `env`, `detected_level`), or a LogQL keyword
-(`on`, `by`, `offset` and the like).
+(`service_name`, `deployment`, `env`, `detected_level`, `backfill_run`), or a
+LogQL keyword (`on`, `by`, `offset` and the like).
 
 A transaction whose matching records differ in a field sends one alert for
 each value, grouped in one message; records with the same values still send
@@ -278,13 +278,15 @@ health alert is one `✅ resolved: <signal>` line. When the deployment monitors
 several programs or several multisigs, a line under the description names the
 one that matched: `Program <program ID>` or `Vault <vault address>`. An alert
 with `label_fields` shows its `fields` annotation on a line under the
-description, cut at 300 characters; in a message of several alerts, the fields
-take the place of the description, in the same 100 characters.
+description, cut at 300 characters, and the description then keeps 2686
+characters instead of 3000. In a message of several alerts, the fields take the
+place of the description: 87 characters and the code tags fill its 100. Either
+way, a message with fields is no longer than one without.
 The fields are set as code, so Telegram does not turn a path such as
 `data.group`, or a value, into a link.
 When one transaction sends more than five alerts, Telegram lists the first
 five and the count; Slack lists them all. In a message of several alerts, the
-fields are cut at 100 characters in the order `label_fields` gives them, so put
+fields are cut at 87 characters in the order `label_fields` gives them, so put
 first the field that tells the alerts apart.
 
 Telegram limits a message to 4096 characters, so a message of event,

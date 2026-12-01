@@ -1163,21 +1163,28 @@ enum TelegramFields {
 }
 
 fn telegram_alert(description_limit: usize, matched_line: &str, fields: TelegramFields) -> String {
-    let description = format!(
-        "{{{{ or .Annotations.Error .Annotations.description .Annotations.summary | html | printf \"%.{description_limit}s\" }}}}"
-    );
+    let description = |limit: usize| {
+        format!(
+            "{{{{ or .Annotations.Error .Annotations.description .Annotations.summary | html | printf \"%.{limit}s\" }}}}"
+        )
+    };
+    let code_tags = "<code></code>".len();
     // Telegram turns text such as `data.group` into a link, but adds no link inside `code`.
+    // The fields take their room, tags included, from the description, so a
+    // message with them is no longer than one without.
     let (description, fields_line) = match fields {
-        TelegramFields::Hidden => (description, String::new()),
+        TelegramFields::Hidden => (description(description_limit), String::new()),
         TelegramFields::OwnLine => (
-            description,
+            description(description_limit - TELEGRAM_SINGLE_FIELDS_LIMIT - code_tags - "\n".len()),
             format!(
                 "{{{{ with .Annotations.fields }}}}<code>{{{{ . | html | printf \"%.{TELEGRAM_SINGLE_FIELDS_LIMIT}s\" }}}}</code>\n{{{{ end }}}}"
             ),
         ),
         TelegramFields::InPlaceOfDescription => (
             format!(
-                "{{{{ if .Annotations.fields }}}}<code>{{{{ .Annotations.fields | html | printf \"%.{description_limit}s\" }}}}</code>{{{{ else }}}}{description}{{{{ end }}}}"
+                "{{{{ if .Annotations.fields }}}}<code>{{{{ .Annotations.fields | html | printf \"%.{}s\" }}}}</code>{{{{ else }}}}{}{{{{ end }}}}",
+                description_limit - code_tags,
+                description(description_limit)
             ),
             String::new(),
         ),
@@ -2791,12 +2798,12 @@ mod tests {
             1
         );
         assert!(single.contains(
-            "{{ or .Annotations.Error .Annotations.description .Annotations.summary | html | printf \"%.3000s\" }}"
+            "{{ or .Annotations.Error .Annotations.description .Annotations.summary | html | printf \"%.2686s\" }}"
         ));
         assert_eq!(
             grouped
                 .matches(
-                    "{{ if .Annotations.fields }}<code>{{ .Annotations.fields | html | printf \"%.100s\" }}</code>\
+                    "{{ if .Annotations.fields }}<code>{{ .Annotations.fields | html | printf \"%.87s\" }}</code>\
                      {{ else }}{{ or .Annotations.Error .Annotations.description .Annotations.summary \
                      | html | printf \"%.100s\" }}{{ end }}"
                 )
@@ -2804,6 +2811,152 @@ mod tests {
             2
         );
         assert!(!grouped.contains("with .Annotations.fields"));
+    }
+
+    enum TemplateNode {
+        Text(usize),
+        Branches(Vec<(String, Vec<TemplateNode>)>),
+        Range(String, Vec<TemplateNode>),
+    }
+
+    fn parse_template(template: &str) -> Vec<TemplateNode> {
+        let mut parts = Vec::new();
+        let mut rest = template;
+        while let Some(start) = rest.find("{{") {
+            let end = start + rest[start..].find("}}").unwrap();
+            parts.push(Err(rest[..start].chars().count()));
+            parts.push(Ok(rest[start + 2..end].trim().to_string()));
+            rest = &rest[end + 2..];
+        }
+        parts.push(Err(rest.chars().count()));
+        parse_block(&mut parts.into_iter()).0
+    }
+
+    /// Reads nodes up to the `else` or `end` that closes them, and returns it.
+    fn parse_block(
+        parts: &mut impl Iterator<Item = Result<String, usize>>,
+    ) -> (Vec<TemplateNode>, Option<String>) {
+        let mut nodes = Vec::new();
+        while let Some(part) = parts.next() {
+            let action = match part {
+                Ok(action) => action,
+                Err(text) => {
+                    nodes.push(TemplateNode::Text(text));
+                    continue;
+                }
+            };
+            match template_keyword(&action) {
+                "else" | "end" => return (nodes, Some(action)),
+                "if" | "with" => {
+                    let mut branches = Vec::new();
+                    let mut condition = action;
+                    loop {
+                        let (body, closer) = parse_block(parts);
+                        branches.push((condition, body));
+                        match closer {
+                            Some(closer) if closer != "end" => condition = closer,
+                            _ => break,
+                        }
+                    }
+                    nodes.push(TemplateNode::Branches(branches));
+                }
+                "range" => {
+                    let (body, _) = parse_block(parts);
+                    nodes.push(TemplateNode::Range(action, body));
+                }
+                // An alert count of up to four digits.
+                "len" => nodes.push(TemplateNode::Text(4)),
+                _ => nodes.push(TemplateNode::Text(printed_length(&action))),
+            }
+        }
+        (nodes, None)
+    }
+
+    /// A value is cut by its `printf`; only a link address is printed whole.
+    fn printed_length(action: &str) -> usize {
+        const LINK_LENGTH: usize = 200;
+        action
+            .rsplit('|')
+            .next()
+            .and_then(|stage| stage.trim().strip_prefix("printf \"%."))
+            .and_then(|stage| stage.strip_suffix("s\""))
+            .map_or(LINK_LENGTH, |limit| limit.parse().unwrap())
+    }
+
+    /// The longest text the nodes can render: every value at its cut, the
+    /// longest branch, five alerts per list, and one in the one-alert branch.
+    fn longest_render(nodes: &[TemplateNode], one_firing: bool) -> usize {
+        nodes
+            .iter()
+            .map(|node| match node {
+                TemplateNode::Text(length) => *length,
+                TemplateNode::Branches(branches) => branches
+                    .iter()
+                    .map(|(condition, body)| {
+                        let one = one_firing || condition.contains("eq (len .Alerts.Firing) 1");
+                        longest_render(body, one)
+                    })
+                    .max()
+                    .unwrap(),
+                TemplateNode::Range(range, body) => {
+                    let alerts = if one_firing && range.contains(".Alerts.Firing") {
+                        1
+                    } else {
+                        5
+                    };
+                    alerts * longest_render(body, one_firing)
+                }
+            })
+            .sum()
+    }
+
+    /// The longest activity message for one, more than five, and two to five
+    /// firing alerts, each with the resolved alerts that share its message.
+    fn longest_activity_messages(config: &Config) -> Vec<usize> {
+        let nodes = parse_template(&telegram_message(config, true));
+        let [TemplateNode::Text(0), TemplateNode::Branches(firing), resolved @ ..] =
+            nodes.as_slice()
+        else {
+            panic!("the message starts with its firing alerts");
+        };
+        let resolved = longest_render(resolved, false);
+        firing
+            .iter()
+            .map(|(condition, body)| {
+                longest_render(body, condition.contains("eq (len .Alerts.Firing) 1")) + resolved
+            })
+            .collect()
+    }
+
+    fn several_programs_with_label_fields() -> Config {
+        let mut config = several_programs_and_multisigs();
+        config.alert_rules = vec![with_label_fields(
+            alert_with_channel(AlertKind::Event, "created", AlertChannel::Telegram),
+            &["data.group"],
+        )];
+        config
+    }
+
+    /// Grafana cuts a Telegram message at 4096 characters wherever that falls,
+    /// and Telegram rejects a message cut inside a tag.
+    #[test]
+    fn the_longest_activity_message_fits_in_4096_characters() {
+        for config in [
+            several_programs_and_multisigs(),
+            several_programs_with_label_fields(),
+        ] {
+            let longest = longest_activity_messages(&config);
+            assert_eq!(longest.len(), 3);
+            assert!(longest.iter().all(|length| *length <= 4096), "{longest:?}");
+        }
+    }
+
+    #[test]
+    fn label_fields_leave_the_longest_activity_message_as_long_as_before() {
+        assert_eq!(
+            longest_activity_messages(&several_programs_with_label_fields()),
+            longest_activity_messages(&several_programs_and_multisigs())
+        );
     }
 
     /// Telegram links text such as `data.group` unless it is inside `code`.
