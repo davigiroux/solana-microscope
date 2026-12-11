@@ -401,8 +401,9 @@ replay_window_slots = 600
 ```
 
 Set `RPC_URL` and leave `GEYSER_URL` empty. RPC mode polls confirmed signatures
-for the configured program and optional Squads state account, then fetches each
-new transaction through the same decoding pipeline.
+for each configured program, its ProgramData account, and each optional Squads
+state account, then fetches each new transaction through the same decoding
+pipeline.
 
 RPC polling and Yellowstone reconciliation share an atomic checkpoint under
 `MICROSCOPE_STATE_DIR`. Every poll rescans `replay_window_slots` behind the
@@ -861,8 +862,8 @@ stack running:
 RPC_URL=https://your-rpc-endpoint just backfill 7d
 ```
 
-It crawls the program plus every configured multisig state account backwards
-through `getSignaturesForAddress`, decodes transactions with the same pipeline as the
+It crawls each program, its ProgramData account and every configured multisig
+state account backwards through `getSignaturesForAddress`, decodes transactions with the same pipeline as the
 live indexer, and pushes the records to Loki backdated to each transaction's
 block time. Backdated records appear at their historical position in the
 dashboard and never match the alert lookback window, so a backfill does not
