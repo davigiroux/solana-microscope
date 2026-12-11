@@ -98,6 +98,34 @@ impl Accounts {
         }
     }
 
+    /// The accounts a record of `kind` on the monitored program must carry.
+    fn recorded(&self, kind: Kind) -> ChangeAccounts {
+        let authority = Some(self.authority);
+        match kind {
+            Kind::Upgrade => ChangeAccounts {
+                authority,
+                buffer: Some(self.buffer),
+                spill: Some(self.recipient),
+                ..ChangeAccounts::default()
+            },
+            Kind::SetAuthority | Kind::SetAuthorityChecked => ChangeAccounts {
+                authority,
+                new_authority: Some(self.new_authority),
+                ..ChangeAccounts::default()
+            },
+            Kind::SetAuthorityToNone => ChangeAccounts {
+                authority,
+                ..ChangeAccounts::default()
+            },
+            Kind::Close => ChangeAccounts {
+                authority,
+                recipient: Some(self.recipient),
+                ..ChangeAccounts::default()
+            },
+            Kind::Write | Kind::ExtendProgram => ChangeAccounts::default(),
+        }
+    }
+
     fn instruction(&self, kind: Kind, target: Target) -> LoaderV3ProgramInstruction {
         let TargetAccounts { account, program } = self.target(target);
         let program_id = LOADER_ID;
@@ -229,23 +257,13 @@ fn matches_only_changes_to_a_monitored_program() {
                 matched.programdata,
                 programdata_address(&accounts.monitored)
             );
+            assert_eq!(
+                matched.change.accounts(),
+                accounts.recorded(kind),
+                "{kind:?} on {target:?}"
+            );
         }
     }
-}
-
-#[test]
-fn records_who_changed_the_authority_and_to_whom() {
-    let accounts = Accounts::new();
-    let matched = program_change(
-        &accounts.instruction(Kind::SetAuthority, Target::MonitoredProgram),
-        &accounts.programs(),
-    )
-    .unwrap();
-    let recorded = matched.change.accounts();
-
-    assert_eq!(recorded.authority, Some(accounts.authority));
-    assert_eq!(recorded.new_authority, Some(accounts.new_authority));
-    assert_eq!(recorded.buffer, None);
 }
 
 #[test]
@@ -367,21 +385,23 @@ async fn records_a_squads_upgrade_of_a_monitored_program() {
 
     let (succeeded, fetched) = fixture(SQUADS_UPGRADE);
     let failed_copy = signature(39);
-    Pipeline::builder()
-        .datasource(Transactions(vec![
-            (succeeded, fetched.clone()),
-            (failed_copy, failed(fetched)),
-        ]))
-        .instruction(
-            LoaderV3ProgramDecoder,
-            LoaderProcessor::new(&[upgraded.program_account, Pubkey::new_unique()]),
-        )
-        .shutdown_strategy(ShutdownStrategy::ProcessPending)
-        .build()
-        .unwrap()
-        .run()
-        .await
-        .unwrap();
+    let builder = Pipeline::builder().datasource(Transactions(vec![
+        (succeeded, fetched.clone()),
+        // Yellowstone and the RPC poller can both deliver one transaction.
+        (succeeded, fetched.clone()),
+        (failed_copy, failed(fetched)),
+    ]));
+    crate::with_instruction_pipes(
+        builder,
+        &[upgraded.program_account, Pubkey::new_unique()],
+        &[],
+    )
+    .shutdown_strategy(ShutdownStrategy::ProcessPending)
+    .build()
+    .unwrap()
+    .run()
+    .await
+    .unwrap();
 
     let records = CAPTURED
         .0
@@ -413,6 +433,7 @@ async fn records_a_squads_upgrade_of_a_monitored_program() {
     assert_eq!(record["spill"], upgraded.spill_account.to_string());
     assert!(record["new_authority"].is_null());
     assert!(record["recipient"].is_null());
+    assert_eq!(record["instruction_path"], "3.0");
     assert_eq!(record["stack_height"], 2);
     assert_eq!(record["failed"], false);
 

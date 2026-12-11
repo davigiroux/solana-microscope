@@ -420,3 +420,38 @@ async fn does_not_write_before_programdata_has_a_cursor() {
     assert_eq!(saved["addresses"].as_array().unwrap().len(), 1);
     assert_eq!(saved["cursors"].as_object().unwrap().len(), 2);
 }
+
+/// A ProgramData address sees fewer transactions than its program, so its own
+/// stored cursor, not the program's, says how far it was scanned.
+#[tokio::test]
+async fn keeps_a_stored_programdata_cursor_below_the_program_cursor() {
+    let path = checkpoint_path();
+    let program = Pubkey::new_unique().to_string();
+    let programdata = Pubkey::new_unique().to_string();
+    let fallbacks = BTreeMap::from([(programdata.clone(), program.clone())]);
+    let store = || {
+        CheckpointStore::new(
+            path.clone(),
+            "genesis".to_string(),
+            "program".to_string(),
+            vec![program.clone()],
+            fallbacks.clone(),
+            10,
+        )
+    };
+    let cursors = BTreeMap::from([
+        (program.clone(), AddressCursor { scanned_slot: 100 }),
+        (programdata.clone(), AddressCursor { scanned_slot: 50 }),
+    ]);
+    assert!(store()
+        .save_if_due(&cursors, &BTreeMap::new(), &BTreeSet::new(), true)
+        .await
+        .unwrap());
+
+    let CheckpointLoadOutcome::Loaded(loaded) = store().load().await.unwrap() else {
+        panic!("the saved checkpoint should load");
+    };
+
+    assert_eq!(loaded.cursors[&program].scanned_slot, 90);
+    assert_eq!(loaded.cursors[&programdata].scanned_slot, 40);
+}

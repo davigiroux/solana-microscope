@@ -106,7 +106,7 @@ impl Change {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct ChangeAccounts {
     authority: Option<Pubkey>,
     new_authority: Option<Pubkey>,
