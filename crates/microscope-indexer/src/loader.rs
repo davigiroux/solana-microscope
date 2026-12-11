@@ -23,6 +23,13 @@ pub enum Action {
 }
 
 impl Action {
+    pub const ALL: [Self; 4] = [
+        Self::ProgramUpgraded,
+        Self::UpgradeAuthorityChanged,
+        Self::ProgramMadeImmutable,
+        Self::ProgramClosed,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ProgramUpgraded => "program_upgraded",

@@ -167,13 +167,14 @@ channels = ["pagerduty"]
 
 Alerts support:
 
-- Kinds: `event`, `instruction`, `multisig`
-- Names: the snake_cased instruction or event declared by `idl_path`, or an
-  action emitted by a configured multisig version; anything else is rejected
-  at startup instead of becoming a rule that can never fire. A few Squads
-  actions whose instructions reference no state account (for example
-  `multisig_created` and the `program_*` actions) validate but cannot fire for
-  a configured deployment
+- Kinds: `event`, `instruction`, `multisig`, `program_upgrade`
+- Names: the snake_cased instruction or event declared by `idl_path`, an
+  action emitted by a configured multisig version, or one of the four
+  `program_upgrade` actions; anything else is rejected at startup instead of
+  becoming a rule that can never fire. A few Squads actions whose
+  instructions reference no state account (for example `multisig_created`
+  and the Squads `program_*` actions) validate but cannot fire for a
+  configured deployment
 - Severities: `critical`, `error`, `warning`, `info`
 - Condition groups: `match = "all"` (default) or `match = "any"`
 - Operators: `exists`, `contains`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`
@@ -191,9 +192,9 @@ Alerts support:
 - Record fields in messages: `label_fields` lists up to five JSON paths to show
   in the alert
 - Dot-separated JSON field paths
-- Multisig alerts fire on successful activity only; failed Squads instructions
-  stay visible in the dashboard and metrics but never page. Event and
-  instruction alerts keep `failed` as an explicit condition
+- Multisig and program upgrade alerts fire on successful activity only;
+  failed Squads or loader instructions stay visible in Loki but never page.
+  Event and instruction alerts keep `failed` as an explicit condition
 
 Dashboard fields are also JSON paths. Missing fields render as empty cells;
 complete records remain available in Loki. Every record also carries
@@ -662,6 +663,41 @@ changes.
 Pinned Squads IDL sources are documented in
 [`idl/squads/README.md`](idl/squads/README.md). Generated decoder crates are
 ignored by Git and should not be edited directly.
+
+### Program upgrades
+
+Every deployment also decodes the BPF Upgradeable Loader and logs a
+`program_upgrade` record when a transaction changes a configured program:
+
+| Action | Loader instruction |
+| --- | --- |
+| `program_upgraded` | `Upgrade` |
+| `upgrade_authority_changed` | `SetAuthority` or `SetAuthorityChecked` with a new authority |
+| `program_made_immutable` | `SetAuthority` with no new authority |
+| `program_closed` | `Close` of the program's ProgramData account |
+
+The record names the program (`program_id`, `programdata_address`), the
+signing `authority`, and, where the action has them, `new_authority`,
+`buffer`, `spill` and `recipient`; the others are `null`. A multisig that runs
+the instruction shows up as its vault in `authority`, next to the multisig's
+own `transaction_executed` record with the same signature. Buffer writes,
+buffer authority changes, `ExtendProgram`, and other programs' upgrades
+produce no record.
+
+Authority changes name only the program's ProgramData account, so microscope
+also watches each program's ProgramData address. Alert with:
+
+```toml
+[[alerts]]
+kind = "program_upgrade"
+name = "upgrade_authority_changed"
+severity = "critical"
+channels = ["telegram"]
+label_fields = ["authority", "new_authority"]
+```
+
+The loader decoder is generated from the IDL pinned in
+[`idl/loader-v3/README.md`](idl/loader-v3/README.md).
 
 ## Prebuilt container images
 

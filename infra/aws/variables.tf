@@ -342,7 +342,7 @@ variable "alerting" {
 }
 
 variable "alerts" {
-  description = "Program event, instruction, and Squads multisig alerts provisioned in Grafana."
+  description = "Program event, instruction, Squads multisig, and program upgrade alerts provisioned in Grafana."
   type = list(object({
     kind                        = optional(string, "event")
     name                        = string
@@ -361,7 +361,7 @@ variable "alerts" {
   validation {
     condition = alltrue([
       for alert in var.alerts :
-      contains(["event", "instruction", "multisig"], alert.kind) &&
+      contains(["event", "instruction", "multisig", "program_upgrade"], alert.kind) &&
       length(trimspace(alert.name)) > 0 &&
       contains(["all", "any"], alert.match) &&
       contains(["critical", "error", "warning", "info"], alert.severity) &&
