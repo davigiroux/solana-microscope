@@ -560,10 +560,13 @@ idl_path = "idl/second.json"
 `just generate` and the image build produce one decoder per table, in this
 order, so the list is a build input the same way a single program is: change it
 and rebuild. Every program shares the one Yellowstone subscription and the one
-RPC poller. Each monitored address costs one `getSignaturesForAddress` call per
-poll, and Yellowstone endpoints cap how many accounts one filter may include
-(10 in the reference server configuration), counting programs and multisig
-state accounts together.
+RPC poller. Each program is two monitored addresses, the program and its
+ProgramData account, and each multisig adds its state account. Each monitored
+address costs one `getSignaturesForAddress` call per poll, and Yellowstone
+endpoints cap how many accounts one filter may include (10 in the reference
+server configuration), so the count to keep under that cap is two per program
+plus one per multisig. The indexer logs a warning at startup when the
+Yellowstone filter holds more than 10 accounts.
 
 Records, the event table and the instruction and event counters carry
 `program_id`. An `event` or `instruction` alert matches its name on every
