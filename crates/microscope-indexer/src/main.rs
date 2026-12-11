@@ -10,6 +10,7 @@ mod failover;
 mod files;
 mod health;
 mod instructions;
+mod loader;
 mod logging;
 mod multisig;
 mod processor;
