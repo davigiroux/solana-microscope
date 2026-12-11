@@ -21,6 +21,7 @@ Foundation does not host it or receive deployment data.
 | Instruction | `program_instruction` | IDL-decoded program instruction |
 | Event | `program_event` | IDL-decoded log or direct event-CPI |
 | Multisig | `multisig_activity` | Squads instruction mapped to a stable action |
+| Program upgrade | `program_upgrade` | Upgrade, upgrade-authority change, or close of a monitored program, direct or through a multisig |
 | Decode failure | `event_decode_failure` | Event payload the IDL decoder rejected |
 
 Microscope provides:
